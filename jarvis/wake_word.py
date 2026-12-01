@@ -13,8 +13,8 @@ class WakeWordDetector:
         model_name: str = "hey_jarvis",
         threshold: float = 0.50,
         consecutive_frames: int = 2,
-        instant_threshold: float = 0.52,
-        min_voice_rms: float = 45.0,
+        instant_threshold: float = 0.72,
+        min_voice_rms: float = 140.0,
     ) -> None:
         self.model_name = model_name
         self.threshold = threshold
@@ -76,10 +76,10 @@ class WakeWordDetector:
 
         if best_score >= self.threshold:
             self._hit_streak += 1
-        elif best_score < (self.threshold * 0.70):
+        else:
             self._hit_streak = 0
 
-        effective_instant = max(self.instant_threshold, self.threshold + 0.08)
+        effective_instant = max(self.instant_threshold, min(0.92, self.threshold + 0.22))
         detected = (
             self._hit_streak >= self.consecutive_frames
             or best_score >= effective_instant

@@ -643,13 +643,13 @@ class AudioInputStream:
         active = is_voice or self._hangover > 0
         self.is_speech_active = active
 
-        # Branch 2 (openWakeWord): Far-field sensitivity keeps "Hey Jarvis" responsive across the room
-        wake_is_voice = is_voice or (w_rms > max(32.0, self._noise_rms * 1.08)) or (
-            w_pk > max(110.0, self._noise_rms * 2.6)
+        # Branch 2 (openWakeWord): Far-field voice gate rejects steady room noise while keeping across-the-room speech
+        wake_is_voice = is_voice or (w_rms > max(60.0, self._noise_rms * 1.65)) or (
+            w_pk > max(220.0, self._noise_rms * 4.0)
         )
         if wake_is_voice:
-            self._wake_hangover = 12  # 960ms hangover captures complete soft wake phrase
-            clamped_w = float(np.clip(w_rms, 110.0, 2600.0))
+            self._wake_hangover = 7  # 560ms hangover captures soft wake phrase without holding ambient noise open
+            clamped_w = float(np.clip(w_rms, 120.0, 2600.0))
             if clamped_w > self._wake_env_rms:
                 self._wake_env_rms = 0.85 * self._wake_env_rms + 0.15 * clamped_w
             else:
@@ -659,7 +659,7 @@ class AudioInputStream:
 
         wake_active = active or wake_is_voice or (self._wake_hangover > 0)
         self.is_wake_active = wake_active
-        w_slow_gain = float(np.clip(3600.0 / max(75.0, self._wake_env_rms), 1.4, 9.0))
+        w_slow_gain = float(np.clip(3000.0 / max(120.0, self._wake_env_rms), 1.2, 5.0))
 
         if active:
             if not was_active and self._pre_roll:

@@ -487,6 +487,10 @@ def test_audio_agc_and_wake_threshold() -> None:
     quiet_room = (25.0 * np.sin(2 * np.pi * 400 * t)).astype(np.int16)
     for _ in range(7):
         far_stream._process_dual_branch(quiet_room)
+    ambient_fluctuation = (45.0 * np.sin(2 * np.pi * 400 * t)).astype(np.int16)
+    _, w_amb, v_amb = far_stream._process_dual_branch(ambient_fluctuation)
+    assert v_amb is False and far_stream.is_wake_active is False
+    assert int(np.max(np.abs(w_amb))) == 0
     distant_voice = (100.0 * np.sin(2 * np.pi * 400 * t)).astype(np.int16)
     v_out, w_out, v_active = far_stream._process_dual_branch(distant_voice)
     assert v_active is False and far_stream.is_speech_active is False
@@ -555,6 +559,13 @@ def test_wake_word_multiframe_and_noise_gate() -> None:
     hit_sil, score_sil = det2.process_frame(loud_frame, speech_active=False)
     assert hit_sil is False and score_sil == 0.0
     assert int(np.max(np.abs(fake_silent.frames[0]))) == 0
+
+    # Default detector rejects single moderate noise spikes and resets streak on sub-threshold frames
+    det_default = WakeWordDetector()
+    det_default._model = _FakeModel([0.55, 0.35, 0.55])
+    assert det_default.process_frame(loud_frame, speech_active=True)[0] is False
+    assert det_default.process_frame(loud_frame, speech_active=True)[0] is False
+    assert det_default.process_frame(loud_frame, speech_active=True)[0] is False
 
 
 def test_echo_canceller_and_barge_in_and_preroll() -> None:
