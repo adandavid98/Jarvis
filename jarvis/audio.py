@@ -333,10 +333,10 @@ class EchoCanceller:
             echo_rms = float(np.sqrt(np.mean(echo_hat**2)))
             expected_echo_rms = ref_window_rms * self._coupling
             suspected_dt = res_rms > max(
-                260.0,
-                noise_rms * 3.0,
-                echo_rms * 0.78,
-                expected_echo_rms * 1.25,
+                550.0,
+                noise_rms * 3.5,
+                echo_rms * 0.92,
+                expected_echo_rms * 1.45,
             )
             if not suspected_dt:
                 return residual.astype(np.float32), False
@@ -373,7 +373,7 @@ class EchoCanceller:
 
         # Low correlation: either distorted speaker echo OR dominant uncorrelated near-end speech
         if best_rho < 0.22:
-            thresh = max(1450.0, noise_rms * 5.5, ref_window_rms * 0.65, expected_echo_rms * 1.85)
+            thresh = max(1850.0, noise_rms * 6.0, ref_window_rms * 0.80, expected_echo_rms * 2.10)
             return mic_z, mic_rms > thresh
 
         idx_mat = np.arange(n)[:, None] + (center_s + offsets)[None, :]
@@ -398,15 +398,15 @@ class EchoCanceller:
 
         if best_rho >= 0.50:
             # Strong alignment (headphones leak or direct echo): near-end stands cleanly above FIR echo & noise
-            double_talk = res_rms > max(260.0, noise_rms * 3.0, echo_rms * 0.78)
+            double_talk = res_rms > max(550.0, noise_rms * 3.5, echo_rms * 0.92)
         else:
             # Reverberant laptop speaker echo (rho 0.22..0.50): require clear excursion above noise & coupling
             double_talk = res_rms > max(
-                680.0,
-                noise_rms * 4.2,
-                echo_rms * 1.65,
-                ref_window_rms * 0.50,
-                expected_echo_rms * 1.50,
+                1150.0,
+                noise_rms * 5.0,
+                echo_rms * 1.90,
+                ref_window_rms * 0.65,
+                expected_echo_rms * 1.80,
             )
         return residual.astype(np.float32), double_talk
 

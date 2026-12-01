@@ -406,6 +406,7 @@ class JarvisBridge:
         )
 
         def _handle_barge_in() -> None:
+            self.logger.info("Barge-in triggered -> clearing speaker playback")
             audio_out.clear()
             if self._state == "speaking":
                 loop.call_soon_threadsafe(lambda: asyncio.create_task(self._set_state("listening")))

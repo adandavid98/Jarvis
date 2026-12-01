@@ -637,7 +637,7 @@ def test_live_config_vad_and_quota_recovery(tmp_path: Path) -> None:
     ric = live_cfg.realtime_input_config
     assert ric is not None
     assert ric.automatic_activity_detection.end_of_speech_sensitivity == types.EndSensitivity.END_SENSITIVITY_LOW
-    assert ric.automatic_activity_detection.start_of_speech_sensitivity == types.StartSensitivity.START_SENSITIVITY_LOW
+    assert ric.automatic_activity_detection.start_of_speech_sensitivity == types.StartSensitivity.START_SENSITIVITY_HIGH
     assert ric.automatic_activity_detection.silence_duration_ms == 1100
     assert ric.automatic_activity_detection.prefix_padding_ms == 300
     assert ric.activity_handling == types.ActivityHandling.START_OF_ACTIVITY_INTERRUPTS
