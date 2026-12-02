@@ -28,6 +28,7 @@ from jarvis.audio import (
 from jarvis.config import JarvisConfig
 from jarvis.live_session import JarvisLiveSession
 from jarvis.memory import JarvisMemory
+from jarvis.model_discovery import discover_live_models, is_model_unavailable_error
 from jarvis.tools import build_default_registry
 from jarvis.wake_word import WakeWordDetector
 
@@ -477,34 +478,55 @@ class JarvisBridge:
 
             async def _run_live_guarded(*, initial_prompt: str | None = None, wake_greeting: bool = False) -> None:
                 nonlocal consecutive_api_errors
-                try:
-                    reason = await self.session_mgr.run_voice_session(
-                        audio_in=audio_in,
-                        audio_out=audio_out,
-                        mic_queue=mic_queue,
-                        idle_timeout_sec=self.config.idle_timeout_sec,
-                        initial_prompt=initial_prompt,
-                        outbound_text_queue=self._outbound_text_queue,
-                        wake_greeting=wake_greeting,
-                    )
-                    consecutive_api_errors = 0
-                    self.logger.info("Voice session ended (reason=%s)", reason)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    consecutive_api_errors += 1
-                    self.session_mgr._resumption_handle = None
-                    raw = f"{type(exc).__name__}: {exc}"
-                    low = raw.lower()
-                    is_quota = "1011" in low or "exhausted" in low or "quota" in low or "429" in low
-                    self.logger.warning("Gemini Live error (attempt=%d, quota=%s): %s", consecutive_api_errors, is_quota, raw)
-                    friendly = (
-                        "Cuota o límite temporal de Gemini Live alcanzado (1011). Reintentando en modo espera..."
-                        if is_quota
-                        else raw
-                    )
-                    await self._broadcast({"type": "error", "message": friendly})
-                    await asyncio.sleep(min(12.0, 4.0 * consecutive_api_errors))
+                tried_live_models: set[str] = set()
+                while True:
+                    try:
+                        reason = await self.session_mgr.run_voice_session(
+                            audio_in=audio_in,
+                            audio_out=audio_out,
+                            mic_queue=mic_queue,
+                            idle_timeout_sec=self.config.idle_timeout_sec,
+                            initial_prompt=initial_prompt,
+                            outbound_text_queue=self._outbound_text_queue,
+                            wake_greeting=wake_greeting,
+                        )
+                        consecutive_api_errors = 0
+                        self.logger.info("Voice session ended (reason=%s)", reason)
+                        return
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        self.session_mgr._resumption_handle = None
+                        if is_model_unavailable_error(exc) and self.config.model not in tried_live_models:
+                            tried_live_models.add(self.config.model)
+                            candidates = await asyncio.to_thread(
+                                discover_live_models,
+                                self.session_mgr._client,
+                                exclude=tried_live_models,
+                            )
+                            if candidates:
+                                old_model = self.config.model
+                                self.config.model = candidates[0]
+                                self.logger.warning(
+                                    "Gemini Live model %s unavailable; auto-switched to %s",
+                                    old_model,
+                                    self.config.model,
+                                )
+                                continue
+
+                        consecutive_api_errors += 1
+                        raw = f"{type(exc).__name__}: {exc}"
+                        low = raw.lower()
+                        is_quota = "1011" in low or "exhausted" in low or "quota" in low or "429" in low
+                        self.logger.warning("Gemini Live error (attempt=%d, quota=%s): %s", consecutive_api_errors, is_quota, raw)
+                        friendly = (
+                            "Cuota o límite temporal de Gemini Live alcanzado (1011). Reintentando en modo espera..."
+                            if is_quota
+                            else raw
+                        )
+                        await self._broadcast({"type": "error", "message": friendly})
+                        await asyncio.sleep(min(12.0, 4.0 * consecutive_api_errors))
+                        return
 
             if use_wakeword:
                 assert self._detector is not None

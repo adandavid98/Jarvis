@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
@@ -9,6 +10,7 @@ from google import genai
 from google.genai import types
 
 from jarvis.config import JarvisConfig
+from jarvis.model_discovery import discover_coding_models, is_model_unavailable_error
 from jarvis.tools._paths import resolve_workspace_path
 from jarvis.tools.registry import ToolRegistry, ToolSpec
 
@@ -26,6 +28,7 @@ _AGENT_ALLOWED_TOOLS = (
 _DEEP_MODELS = ("gemini-4-hydrogen", "gemini-3.8-flash")
 _FAST_MODELS = ("gemini-3.8-flash", "gemini-4-hydrogen")
 _MAX_TOOL_RESPONSE_CHARS = 6000
+_DISCOVERED_MODELS: dict[str, tuple[str, ...]] = {}
 
 _CODER_SYSTEM_PROMPT = """You are Jarvis's senior software engineer subagent operating in the user's active Windows workspace.
 Follow a disciplined, token-efficient engineering workflow:
@@ -70,21 +73,30 @@ def _compact_tool_response(result: dict[str, Any]) -> dict[str, Any]:
     return compacted
 
 
-def _select_models(task: str, mode: str) -> tuple[str, ...]:
-    """Route straightforward edits to Flash and complex multi-file debugging/architecture to Pro."""
+def _select_tier(task: str, mode: str) -> str:
+    """Return `'fast'` or `'deep'` tier for a coding task."""
     cleaned = mode.strip().lower()
     if cleaned == "fast":
-        return _FAST_MODELS
+        return "fast"
     if cleaned == "deep":
-        return _DEEP_MODELS
+        return "deep"
     low = task.lower()
     deep_keywords = (
         "refactor", "architect", "debug", "fix bug", "error", "trace", "test", "pytest",
         "multi", "migrat", "optimiz", "security", "audit", "integrat", "api", "async",
     )
     if len(task) >= 140 or any(kw in low for kw in deep_keywords):
-        return _DEEP_MODELS
-    return _FAST_MODELS
+        return "deep"
+    return "fast"
+
+
+def _select_models(task: str, mode: str) -> tuple[str, ...]:
+    """Route straightforward edits to Flash and complex multi-file debugging/architecture to Pro."""
+    tier = _select_tier(task, mode)
+    cached = _DISCOVERED_MODELS.get(tier)
+    if cached:
+        return cached
+    return _DEEP_MODELS if tier == "deep" else _FAST_MODELS
 
 
 def register_coding_agent_tool(
@@ -142,6 +154,7 @@ def register_coding_agent_tool(
             types.Content(role="user", parts=[types.Part.from_text(text=prompt_text)])
         ]
 
+        tier = _select_tier(cleaned_task, mode)
         model_order = _select_models(cleaned_task, mode)
         files_changed: list[str] = []
         checks_run: list[str] = []
@@ -165,6 +178,31 @@ def register_coding_agent_tool(
                 except Exception as exc:
                     last_exc = exc
                     continue
+
+            if response is None and last_exc is not None and is_model_unavailable_error(last_exc):
+                discovered = await asyncio.to_thread(
+                    discover_coding_models,
+                    client,
+                    prefer_fast=(tier == "fast"),
+                    exclude=model_order,
+                )
+                for candidate_model in discovered[:4]:
+                    try:
+                        response = await client.aio.models.generate_content(
+                            model=candidate_model,
+                            contents=contents,
+                            config=gen_config,
+                        )
+                        used_model = candidate_model
+                        model_order = (
+                            candidate_model,
+                            *[m for m in discovered if m != candidate_model][:2],
+                        )
+                        _DISCOVERED_MODELS[tier] = model_order
+                        break
+                    except Exception as exc:
+                        last_exc = exc
+                        continue
 
             if response is None:
                 return {

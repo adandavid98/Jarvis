@@ -1524,3 +1524,77 @@ def test_v137_cpu_optimizations_behavior(tmp_path: Path) -> None:
     assert [m["file"] for m in search_res["matches"]] == ["code.py"]
 
 
+def test_model_auto_discovery_and_coding_agent_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+    from jarvis.config import JarvisConfig
+    from jarvis.memory import JarvisMemory
+    from jarvis.model_discovery import is_model_unavailable_error, rank_coding_models, rank_live_models
+    from jarvis.tools import build_default_registry
+    import jarvis.tools.coding_agent as coding_mod
+
+    # 1. Error classification distinguishes retired/missing models vs quota limits
+    assert is_model_unavailable_error(RuntimeError("404 NOT_FOUND: model no longer available")) is True
+    assert is_model_unavailable_error(RuntimeError("WebSocket 1008 model deprecated")) is True
+    assert is_model_unavailable_error(RuntimeError("429 RESOURCE_EXHAUSTED quota exceeded")) is False
+    assert is_model_unavailable_error(RuntimeError("1011 internal error quota")) is False
+
+    # 2. Live and coding model ranking
+    ranked_live = rank_live_models([
+        "gemini-4-live-translate",
+        "gemini-3.5-transcribe-live",
+        "gemini-robotics-er-2-streaming-preview",
+        "gemini-3.8-live",
+        "gemini-3.8-live-extended-thinking",
+        "gemini-4-live",
+    ])
+    assert ranked_live == ["gemini-4-live", "gemini-3.8-live-extended-thinking", "gemini-3.8-live"]
+
+    coding_pool = ["gemini-4-hydrogen", "gemini-5-image", "gemini-5-flash", "gemini-5-pro"]
+    assert rank_coding_models(coding_pool, prefer_fast=True)[0] == "gemini-5-flash"
+    assert rank_coding_models(coding_pool, prefer_fast=False)[0] == "gemini-5-pro"
+    assert "gemini-5-image" not in rank_coding_models(coding_pool, prefer_fast=True)
+
+    # 3. Coding agent auto-discovers and caches a live replacement when defaults return 404
+    cfg = JarvisConfig(
+        gemini_api_key="dummy-key",
+        data_dir=tmp_path,
+        db_path=tmp_path / "m.db",
+        workspace_dir=tmp_path,
+    )
+    mem = JarvisMemory(cfg.db_path)
+    reg = build_default_registry(cfg, mem)
+
+    class _FakeModels:
+        def list(self):
+            return [
+                SimpleNamespace(name="models/gemini-5-image", supported_actions=["generateContent"]),
+                SimpleNamespace(name="models/gemini-5-flash", supported_actions=["generateContent"]),
+                SimpleNamespace(name="models/gemini-5-pro", supported_actions=["generateContent"]),
+            ]
+
+        async def generate_content(self, *, model: str, contents, config):
+            if model in {"gemini-3.8-flash", "gemini-4-hydrogen"}:
+                raise RuntimeError(f"404 NOT_FOUND: {model} is no longer available")
+            return SimpleNamespace(
+                candidates=[SimpleNamespace(content=SimpleNamespace(role="model", parts=[]))],
+                function_calls=[],
+                text="Auto-recovered on newer model.",
+            )
+
+    class _FakeGenAIClient:
+        def __init__(self, *args, **kwargs) -> None:
+            self.models = _FakeModels()
+            self.aio = SimpleNamespace(models=_FakeModels())
+
+    coding_mod._DISCOVERED_MODELS.clear()
+    try:
+        monkeypatch.setattr("jarvis.tools.coding_agent.genai.Client", _FakeGenAIClient)
+        res = asyncio.run(reg.execute("run_coding_agent", {"task": "Rename variable x", "max_steps": 2}))
+        assert res["status"] == "ok"
+        assert res["model"] == "gemini-5-flash"
+        assert coding_mod._DISCOVERED_MODELS.get("fast", ())[0] == "gemini-5-flash"
+    finally:
+        coding_mod._DISCOVERED_MODELS.clear()
+
+
+
