@@ -23,8 +23,8 @@ _AGENT_ALLOWED_TOOLS = (
     "run_shell_command",
 )
 
-_DEEP_MODELS = ("gemini-2.5-pro", "gemini-2.5-flash")
-_FAST_MODELS = ("gemini-2.5-flash", "gemini-2.5-pro")
+_DEEP_MODELS = ("gemini-4-hydrogen", "gemini-3.8-flash")
+_FAST_MODELS = ("gemini-3.8-flash", "gemini-4-hydrogen")
 _MAX_TOOL_RESPONSE_CHARS = 6000
 
 _CODER_SYSTEM_PROMPT = """You are Jarvis's senior software engineer subagent operating in the user's active Windows workspace.

@@ -55,8 +55,18 @@ def test_memory_facts_and_reminders(tmp_path: Path) -> None:
     assert memory.complete_reminder(rem.id) is True
     assert memory.list_reminders() == []
 
+    memory.upsert_task_run(
+        "task-1",
+        "Build app",
+        "done",
+        r"Updated file: C:\Users\test\Documents\index.html",
+        [],
+    )
+
     summary = memory.build_context_summary()
     assert "Cursor" in summary
+    assert "Recent files & tasks:" in summary
+    assert "index.html" in summary
 
     # Conversation sync + SYNC.md export
     memory.log_message("user", "Remind me to finish the Electron HUD", source="voice")
@@ -1314,7 +1324,7 @@ def test_coding_agent_executes_tools_and_respects_step_cap(tmp_path: Path, monke
     res = asyncio.run(reg.execute("run_coding_agent", {"task": "Create app.py", "max_steps": 4}))
     assert res["status"] == "ok"
     assert res["steps"] == 2
-    assert res["model"] == "gemini-2.5-flash"
+    assert res["model"] == "gemini-3.8-flash"
     assert any(p.endswith("app.py") for p in res["files_changed"])
     assert (tmp_path / "app.py").read_text(encoding="utf-8") == "print('ok')\n"
     assert "Created app.py cleanly." in res["summary"]
@@ -1323,8 +1333,8 @@ def test_coding_agent_executes_tools_and_respects_step_cap(tmp_path: Path, monke
     from jarvis.tools.coding_agent import _AGENT_ALLOWED_TOOLS, _compact_tool_response, _select_models
 
     assert "git_inspect" in _AGENT_ALLOWED_TOOLS
-    assert _select_models("Refactor auth module and fix failing pytest", "auto")[0] == "gemini-2.5-pro"
-    assert _select_models("Small rename", "fast")[0] == "gemini-2.5-flash"
+    assert _select_models("Refactor auth module and fix failing pytest", "auto")[0] == "gemini-4-hydrogen"
+    assert _select_models("Small rename", "fast")[0] == "gemini-3.8-flash"
     trimmed = _compact_tool_response({"output": "X" * 9000, "status": "ok"})
     assert trimmed["status"] == "ok"
     assert len(trimmed["output"]) < 7000

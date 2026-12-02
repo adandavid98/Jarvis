@@ -627,10 +627,11 @@ class JarvisMemory:
         self.export_sync_markdown()
 
     def build_context_summary(self) -> str:
-        """Format compact remembered facts, open reminders, and recent turns for session prompt injection."""
+        """Format compact remembered facts, open reminders, recent files/tasks, and recent turns for session prompt injection."""
         facts = self.recall_facts(limit=8)
         reminders = self.list_reminders(include_completed=False)
-        recent = self.recent_messages(limit=4)
+        recent_tasks = self.recent_task_runs(limit=5)
+        recent = self.recent_messages(limit=8)
 
         sections: list[str] = []
         if facts:
@@ -642,8 +643,15 @@ class JarvisMemory:
                 for r in reminders[:6]
             ]
             sections.append("Open reminders:\n" + "\n".join(rem_lines))
+        task_lines = [
+            f"- [{t['status']}] {t['summary'][:160]}"
+            for t in recent_tasks
+            if (t.get("summary") or "").strip()
+        ]
+        if task_lines:
+            sections.append("Recent files & tasks:\n" + "\n".join(task_lines))
         if recent:
-            conv_lines = [f"- [{m.role}] {m.content[:140]}" for m in recent]
+            conv_lines = [f"- [{m.role}] {m.content[:180]}" for m in recent]
             sections.append("Recent conversation context:\n" + "\n".join(conv_lines))
         return "\n\n".join(sections)
 
